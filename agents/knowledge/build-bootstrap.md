@@ -56,6 +56,6 @@ See:
 - `fullBuild.ps1`: native Windows equivalent; `-Shadow` is the clean publication mode and
   `-Fast` skips the four prerequisite build families.
 - `toolBuild.sh`: builds core and modern; `--all` adds both legacy Gradle families.
-- `quickBuild.sh`: main build only, excluding tests/check/Javadoc; it currently has older positional-argument handling.
+- `quickBuild.sh`: main build only, excluding tests/check/Javadoc; each additional argument is forwarded to the root Gradle wrapper. Quote a property containing spaces as one argument.
 
 Do not describe any broad script as exhaustive verification: defaults skip actual test execution.
