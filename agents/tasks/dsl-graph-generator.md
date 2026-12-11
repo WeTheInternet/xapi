@@ -2,6 +2,67 @@
 
 The executable slice is on `work/dsl-graph-manifests`. Implementation and tests are pinned at `3fb9601f466f142b9ebedaf40d7b7296fa69f26d`, based on `ee0377b665eebe07e6f3fdefaac8a2893aa75b55`. The only later upstream main commit observed at verification was `d72233a3e08225e32c2a6aa4b6c098c18f51602b`, which added the bootstrap skill. This branch targets the standalone core build.
 
+## Start here: schema in, Java out
+
+Define the shape once in [`current.xapi`](../../net.wti.core/dsl/src/test/resources/graph/current.xapi). A catalog has a required title and can have repeated entries. Each entry can have an integer count and optional text.
+
+```xml
+<xapi-dsl
+    name="sample-catalog"
+    packageName="example.catalog"
+    rootTag="catalog"
+    elements=[
+        <element-def
+            name="catalog"
+            attributes={
+                title: <string required=true />
+            }
+            elements={
+                entry: <element-ref name="sample" />
+            }
+        />,
+        <element-def
+            name="sample"
+            attributes={
+                count: <integer />,
+                label: <string />,
+                description: <string />
+            }
+        />
+    ]
+/>
+```
+
+From `net.wti.core/`, generate the Java source and a hash-named schema manifest:
+
+```sh
+./gradlew :xapi-dsl:generateGraph --args='src/test/resources/graph/current.xapi build/graph-proof/current'
+```
+
+The generated file is `example/catalog/SampleCatalogGraphFactory.java` under the output directory. It includes a getter-only `CatalogEl` and a mutable `CatalogEl.Builder`. Use the existing generated API like this:
+
+```java
+import example.catalog.SampleCatalogGraphFactory;
+import example.catalog.SampleCatalogGraphFactory.CatalogEl;
+
+// Inside a method:
+CatalogEl.Builder editor = SampleCatalogGraphFactory.builder()
+    .setTitle("My catalog");
+editor.addEntry().setCount(3);
+
+CatalogEl live = editor.view();       // read-only; follows the editor
+CatalogEl snapshot = editor.build();  // read-only; independent copy
+editor.editEntry(0).setCount(7);       // live sees 7; snapshot still sees 3
+```
+
+The **manifest** fingerprints the schema. **`XGW1`** is the binary envelope for a particular graph and its retained migration values. Neither replaces the human-editable `.xapi` source.
+
+### Naming ideas, not yet implemented
+
+- `SampleCatalogGraph.builder()` is shorter than `SampleCatalogGraphFactory.builder()` and fits a class that owns the generated graph API.
+- `live()` or `liveView()` would make it explicit that a held reference follows later edits. `view()` alone does not tell the reader whether it tracks changes.
+- Consider `freeze()` for an immutable result. Today's `build()` returns a detached snapshot and does **not** disable the editor; any rename should make that clear. If `build()` is reserved for mutable output, distinguish a mutable graph from an editor obtained with `builder()` or `copyOf(snapshot)`.
+
 ## Recovery
 
 | Ref | Source and decision |
