@@ -1,0 +1,9 @@
+xapi-graph 1
+root catalog
+element catalog
+field entry children sample
+field title string required
+element sample
+field count int32 optional
+field description string optional
+field label string optional

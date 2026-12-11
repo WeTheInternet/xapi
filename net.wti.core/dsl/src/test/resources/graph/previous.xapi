@@ -1,0 +1,9 @@
+<xapi-dsl name="sample-catalog" packageName="example.catalog" rootTag="catalog"
+    elements=[
+        <element-def name="catalog" attributes={title: <string required=true />}
+            elements={entry: <element-ref name="sample" />} />,
+        <element-def name="sample" attributes={
+            count: <string />,
+            caption: <string />
+        } />
+    ] />

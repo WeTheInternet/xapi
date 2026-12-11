@@ -18,3 +18,9 @@ tasks.withType(Test).configureEach {
 
 description = 'xapi-dsl: a .xapi visitor which generates a set of .xapi visitors / high level object graph'
 
+tasks.register('generateGraph', JavaExec) {
+    group = 'code generation'
+    description = 'Generate Java and a wire manifest. Pass --args="<schema.xapi> <output-dir>".'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.wti.dsl.parser.DslGraphGenerator'
+}
