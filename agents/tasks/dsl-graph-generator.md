@@ -60,6 +60,48 @@ For complex changes, register a typed `GraphMigration.Hook<CatalogEl.Builder>` w
 - The full candidate DSL suite reported 36 tests and 3 failures. A separate pristine checkout at `ee0377b6` reported 27 tests and the same 3 failures. They were `DslTypeExprParserSpec` at lines 60 and 116 and `DslSchemaCompilerSpec` at line 140. This branch leaves those pre-existing parser cases open.
 - All 13 feature files matched the bytes tested on Oldbox by SHA-256. The isolated core build required ordinary Gradle dependencies on the first run, then the final verification ran offline. No legacy bootstrap or consumer build was needed.
 
-## Next slice
+## Next slice recorded at b2701982
 
 Add a round-trip wire envelope containing the schema identity, current graph and retained extras. Cover mixed-role ordering and a second migration of a record already carrying extras, including pointer collisions. Keep the binary Model serializer and its field policies explicit if a bridge is added. For subscriptions, the existing `Model.onChange` and `Model.onGlobalChange` in `model/src/main/java/xapi/model/api/Model.java` provide a lifecycle reference. The generated setter and child-insertion boundaries would be the places to record events. Delivery order, unsubscribe ownership and behavior for independent snapshots need a contract before implementing subscriptions.
+
+
+## Ordered wire checkpoint
+
+Commit `837b8585d2d304dc899713feb5af62dddb73e8a5` continues the published handoff at `b2701982965160a7c7400a6ccbabbfcbb6464184`. The generated factories now carry a synthetic graph across two structural migrations and back onto the wire. The standalone format version is `XGW1`. Each envelope stores the 32 raw bytes of its canonical manifest SHA-256. Consumers register former manifests by content and always know their generated current manifest.
+
+```java
+byte[] original = SourceCatalogGraphFactory.encodeNew(sourceSnapshot);
+GraphMigration.Result<CountedCatalogGraphFactory.CatalogEl> first =
+        CountedCatalogGraphFactory.decode(original, knownManifests, Collections.emptyList());
+byte[] intermediate = CountedCatalogGraphFactory.encode(first);
+GraphMigration.Result<FlaggedCatalogGraphFactory.CatalogEl> second =
+        FlaggedCatalogGraphFactory.decode(intermediate, knownManifests, Collections.emptyList());
+byte[] output = FlaggedCatalogGraphFactory.encode(second);
+```
+
+Use `encodeNew` to start a fresh document. `encode(result)` requires a successful migration and includes its full retained history. `result.current` is the typed snapshot. `result.extras` and `result.diagnostics` describe this hop. `result.retained` is an immutable list spanning hops. Each entry carries its source schema ID, pointer space, original JSON Pointer, reason and typed value. The pointer space identifies the role-grouped input accepted by `Former` or the ordered graph input. New loss entries sort by pointer within a hop. Earlier entries retain their order. Identical pointers, including repeated pointers from the same schema, keep separate records.
+
+### Encoding and unsupported inputs
+
+- The envelope consists of four magic bytes, the schema digest, a root node, and a counted list of retained records. Node attributes sort by name. Every node writes its child edges as a single sequence of role and child, including repeated roles. The registered manifest supplies each scalar kind and each role’s target tag.
+- Retained values carry explicit scalar, list or map tags. String map keys sort in Java string order. Nulls, integral wrapper types, decimal scale, raw floating-point bits and nested list order survive a round trip. A removed child retains its role, tag, attributes and ordered subtree at its original edge ordinal.
+- Counts and numeric fields are big-endian. Strings use Java data-stream modified UTF with a 65,535-byte encoded limit. The prototype also limits an envelope to 4 MiB, each collection to 65,536 entries, and nesting to depth 64 with the root at zero. Exceeding a limit produces an error. Unknown schema IDs, malformed values, duplicate keys, invalid pointers, noncanonical encodings and trailing bytes fail before decode returns a model. Callers can store or forward the unchanged input byte array for later recovery.
+- The reusable boundary here is the existing DSL schema and migration API. The main-build `model/src/main/java/xapi/model/api/ModelSerializer.java` consumes XApi Model types and serialization contexts. `PrimitiveSerializer.java` defines individual scalar operations. The JRE-only `ModelTransactionCodec.java` frames transaction mutations and receipts. None defines an ordered DSL graph with migration extras. `GraphWire.java` therefore lives in the standalone core DSL module and uses Java 8 data streams. Legacy Model binary interoperability would require explicit field-policy mapping and verified binary fixtures.
+
+### Reproduction and evidence
+
+The synthetic inputs and standalone Java consumer are under `net.wti.core/dsl/src/test/resources/graph/wire/`. Run the following from `net.wti.core/` on the Java 17 Gradle launcher with the Java 8 toolchain.
+
+```sh
+for schema in source-catalog counted-catalog flagged-catalog
+do
+  ./gradlew :xapi-dsl:generateGraph --args="src/test/resources/graph/wire/$schema.xapi build/wire-proof/sources"
+done
+./gradlew :xapi-dsl:test --tests net.wti.dsl.parser.DslGraphGeneratorSpec
+```
+
+On Oldbox, all three public generation commands passed offline. Temurin 8 `javac` compiled the three generated factories and `WireConsumer.java`. Temurin 8 `java` printed `Wire round trip passed`. The focused suite passed 10 of 10 with zero skips. All eight changed implementation and fixture files matched the tested bytes by SHA-256.
+
+The consumer checked a pinned byte vector, repeat encoding from independently constructed values, root and nested mixed-role order, and a removed subtree. At the same pointer it retained the original string `"+007"` and the later integer `7` under their respective source hashes. It also round-tripped duplicate records sharing one schema and pointer, escaped keys, nested typed extras and nulls. Tests rejected unknown schemas, invalid magic, truncation, trailing data, bad field names, duplicate fields, missing required data, invalid collection lengths, bad pointer syntax, an unsupported value tag and noncanonical string bytes. Rejected input remained byte-identical.
+
+The full candidate suite passed 34 of 37. Its three failures match the historical baseline cases listed above. Remaining boundaries are the supported graph field types, explicit envelope limits, and compatibility with legacy Model serialization. The manifest hash identifies a schema. Authentication and payload integrity belong to the consuming transport.
