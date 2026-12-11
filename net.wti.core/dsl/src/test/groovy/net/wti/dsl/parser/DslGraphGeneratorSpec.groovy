@@ -41,6 +41,32 @@ class DslGraphGeneratorSpec extends Specification {
         noExceptionThrown()
     }
 
+    def "generated factories round trip ordered wire edges and retained extras through two migrations"() {
+        given:
+        def generated = new File(temp, 'wire-src')
+        ['source-catalog', 'counted-catalog', 'flagged-catalog'].each { name ->
+            DslGraphGenerator.main([fixture('wire/' + name + '.xapi').path, generated.path] as String[])
+        }
+        def classes = new File(temp, 'wire-classes')
+        classes.mkdir()
+        def runtime = new File(GraphValue.protectionDomain.codeSource.location.toURI())
+        def args = ['-source', '8', '-target', '8', '-classpath', runtime.path, '-d', classes.path]
+        args.addAll(new File(generated, 'example/wire').listFiles().findAll { it.name.endsWith('.java') }*.path)
+        args << fixture('wire/WireConsumer.java').path
+
+        expect:
+        ToolProvider.systemJavaCompiler.run(null, null, null, args as String[]) == 0
+
+        when:
+        new URLClassLoader([classes.toURI().toURL()] as URL[], getClass().classLoader).withCloseable { loader ->
+            loader.loadClass('example.consumer.WireConsumer').getMethod('main', String[].class)
+                    .invoke(null, [new String[0]] as Object[])
+        }
+
+        then:
+        noExceptionThrown()
+    }
+
     def "unsupported types and Java getter collisions fail before publication"() {
         given:
         def schema = new File(temp, 'invalid.xapi')

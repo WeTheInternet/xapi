@@ -1,0 +1,7 @@
+<xapi-dsl name="source-catalog" packageName="example.wire" rootTag="catalog"
+    elements=[
+        <element-def name="catalog" attributes={title: <string required=true />, zone: <string />}
+            elements={left: <element-ref name="sample" />, right: <element-ref name="sample" />, retired: <element-ref name="sample" />} />,
+        <element-def name="sample" attributes={amount: <string />, memo: <string />}
+            elements={left: <element-ref name="sample" />, right: <element-ref name="sample" />} />
+    ] />

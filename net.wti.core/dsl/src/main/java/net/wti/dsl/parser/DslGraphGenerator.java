@@ -46,9 +46,13 @@ public final class DslGraphGenerator {
         String root = names.toElTypeName(manifest.root());
         PrintBuffer out = new PrintBuffer();
         out.println("package " + pkg + ";").println();
+        out.println("import java.io.IOException;");
+        out.println("import java.util.ArrayList;");
+        out.println("import java.util.Collections;");
         out.println("import java.util.List;");
         out.println("import java.util.Collection;");
         out.println("import net.wti.dsl.schema.GraphManifest;");
+        out.println("import net.wti.dsl.schema.GraphWire;");
         out.println("import net.wti.dsl.schema.GraphMigration;");
         out.println("import net.wti.dsl.graph.GraphValue;").println();
         out.println("public final class " + factory + " {").indent();
@@ -60,6 +64,19 @@ public final class DslGraphGenerator {
         out.println("public static GraphMigration.Result<" + root + "> migrate(GraphMigration.Former former,");
         out.println("        Collection<GraphManifest> known, Iterable<? extends GraphMigration.Hook<" + root + ".Builder>> hooks) {").indent();
         out.println("return GraphMigration.migrate(former, known, MANIFEST, " + root + ".Builder::new, " + root + ".Builder::build, hooks);");
+        out.outdent().println("}");
+        out.println("public static byte[] encodeNew(" + root + " value) throws IOException {").indent();
+        out.println("return GraphWire.encode(MANIFEST, value.graph(), Collections.emptyList());");
+        out.outdent().println("}");
+        out.println("public static byte[] encode(GraphMigration.Result<" + root + "> result) throws IOException {").indent();
+        out.println("if (result.current == null || !SCHEMA_ID.equals(result.targetId)) throw new IOException(\"No matching migrated graph\");");
+        out.println("return GraphWire.encode(MANIFEST, result.current.graph(), result.retained);");
+        out.outdent().println("}");
+        out.println("public static GraphMigration.Result<" + root + "> decode(byte[] bytes, Collection<GraphManifest> known,");
+        out.println("        Iterable<? extends GraphMigration.Hook<" + root + ".Builder>> hooks) throws IOException {").indent();
+        out.println("List<GraphManifest> schemas = new ArrayList<>(known);");
+        out.println("schemas.add(MANIFEST);");
+        out.println("return migrate(GraphWire.decode(bytes, schemas), schemas, hooks);");
         out.outdent().println("}");
         Set<String> classes = new HashSet<>();
         for (Map.Entry<String, Map<String, Field>> el : manifest.elements().entrySet()) {
