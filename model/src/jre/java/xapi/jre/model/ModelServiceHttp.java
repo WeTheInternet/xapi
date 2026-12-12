@@ -67,6 +67,7 @@ public class ModelServiceHttp extends AbstractJreModelService implements ModelSe
 
     private final String endpoint;
     private final ModelModule module;
+    private final int timeoutMillis;
     private final IOService io;
     private final IOService conditionalIo;
     private final URI endpointUri;
@@ -112,15 +113,16 @@ public class ModelServiceHttp extends AbstractJreModelService implements ModelSe
             throw new IllegalArgumentException("The shared module must have a valid name");
         }
         registerSharedManifests();
-        io = createIo(timeoutMillis, false);
-        conditionalIo = createIo(timeoutMillis, true);
+        this.timeoutMillis = timeoutMillis;
+        io = createIo(timeoutMillis, -1, false);
+        conditionalIo = createIo(timeoutMillis, MAX_MODEL_BYTES, true);
     }
 
-    private static IOService createIo(final int timeoutMillis, final boolean conditional) {
+    private static IOService createIo(final int timeoutMillis, final int limit, final boolean conditional) {
         return new IOServiceDefault() {
             @Override
             protected Reader createResponseReader(final InputStream in) {
-                final InputStream response = conditional ? new ConditionalResponseInputStream(in) : in;
+                final InputStream response = limit < 0 ? in : new ConditionalResponseInputStream(in, limit, conditional);
                 return new InputStreamReader(response, StandardCharsets.UTF_8.newDecoder()
                     .onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT));
@@ -138,15 +140,22 @@ public class ModelServiceHttp extends AbstractJreModelService implements ModelSe
 
     /** Counts actual response bytes before UTF-8 decoding and either response buffer can grow. */
     static final class ConditionalResponseInputStream extends FilterInputStream {
-        private int remaining = MAX_MODEL_BYTES;
+        private int remaining;
+        private final boolean conditional;
 
         ConditionalResponseInputStream(final InputStream in) {
+            this(in, MAX_MODEL_BYTES, true);
+        }
+
+        ConditionalResponseInputStream(final InputStream in, final int limit, final boolean conditional) {
             super(in);
+            remaining = limit;
+            this.conditional = conditional;
         }
 
         private IOException exceeded() {
             remaining = -1;
-            return new IOException("Conditional-create response exceeds byte limit");
+            return new IOException(conditional ? "Conditional-create response exceeds byte limit" : "Model operation response exceeds byte limit");
         }
 
         @Override
@@ -169,7 +178,7 @@ public class ModelServiceHttp extends AbstractJreModelService implements ModelSe
             if (length == 0) return 0;
             if (remaining < 0) throw exceeded();
             // One extra byte detects overflow; exact-limit EOF must still succeed.
-            final int count = in.read(buffer, offset, Math.min(length, remaining + 1));
+            final int count = in.read(buffer, offset, length <= remaining ? length : remaining + 1);
             if (count > remaining) throw exceeded();
             if (count > 0) remaining -= count;
             return count;
@@ -476,6 +485,27 @@ public class ModelServiceHttp extends AbstractJreModelService implements ModelSe
     protected final <T> void postModelOperation(final String operation, final String type, final String body,
                           final In1Out1<IOMessage<String>, T> decode, final SuccessHandler<T> callback,
                           final ModelKey missingKey) {
+        sendModelOperation(operation, type, body, decode, callback, missingKey,
+                "create".equals(operation) ? conditionalIo : io);
+    }
+
+    /** Caps the UTF-8 response body in bytes on every HTTP status. Zero accepts only empty bodies. */
+    protected final <T> void postModelOperation(final String operation, final String type, final String body,
+                          final In1Out1<IOMessage<String>, T> decode, final SuccessHandler<T> callback,
+                          final ModelKey missingKey, final int maxResponseBytes) {
+        if (maxResponseBytes < 0) {
+            fail(callback, new IllegalArgumentException("Negative response byte limit"));
+            return;
+        }
+        final boolean create = "create".equals(operation);
+        final int limit = create ? Math.min(MAX_MODEL_BYTES, maxResponseBytes) : maxResponseBytes;
+        sendModelOperation(operation, type, body, decode, callback, missingKey,
+                createIo(timeoutMillis, limit, create));
+    }
+
+    private <T> void sendModelOperation(final String operation, final String type, final String body,
+                          final In1Out1<IOMessage<String>, T> decode, final SuccessHandler<T> callback,
+                          final ModelKey missingKey, final IOService transport) {
         try {
             if (operation == null || !operation.matches("[A-Za-z][A-Za-z0-9_-]{0,63}")) {
                 throw new IllegalArgumentException("Invalid model operation identifier");
@@ -520,7 +550,6 @@ public class ModelServiceHttp extends AbstractJreModelService implements ModelSe
             if (authorization != null) {
                 headers.setValue("Authorization", authorization.authorizationHeader(endpointUri));
             }
-            final IOService transport = "create".equals(operation) ? conditionalIo : io;
             transport.post(endpoint + "/" + operation, body, headers, handler);
         } catch (final Throwable failure) {
             handler.onError(failure);
