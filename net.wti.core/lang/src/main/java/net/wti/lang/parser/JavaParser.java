@@ -129,6 +129,17 @@ public final class JavaParser {
         return parseMany(in, encoding, considerComments, ASTParser::RootUiContainer);
     }
 
+    /** Parses all roots and permits EOF only between complete roots. */
+    public static ListLike<UiContainerExpr> parseXapiDocument(final InputStream in,
+                                                             final String encoding) throws ParseException {
+        final ASTParser parser = new ASTParser(in, encoding);
+        final ListLike<UiContainerExpr> roots = X_Jdk.listArray();
+        while (parser.getToken(1).kind != ASTParserConstants.EOF) {
+            roots.add(parser.RootUiContainer());
+        }
+        return roots;
+    }
+
     public static <T extends Node> T parse(final InputStream in,
                                            final String encoding,
                                            boolean considerComments,
