@@ -893,6 +893,12 @@ public interface XapiSchemaParser {
                             String name = pair.getKeyString();
                             for (String value : whenMissingFail(XapiSchemaParser.class)
                                     .extractNames(pair.getValueExpr(), parser)) {
+                                // Internal maps bind platform to module in the current project.
+                                // Use the scalar path so node identity, liveness and output agree.
+                                if (deps.get(DependencyKey.category) == DependencyType.internal) {
+                                    StringLiteralExpr.stringLiteral(name + ":" + value).accept(vis, parser);
+                                    continue;
+                                }
                                 PlatformModule platMod = PlatformModule.parse(value);
                                 CharSequence was = deps.put(DependencyKey.platformModule, platMod);
                                 // delegate actually building a dependency and adding it to returned list

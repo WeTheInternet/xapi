@@ -30,7 +30,6 @@ dependencies {
     implementation project(path: ":log-api")
     implementation project(path: ":collect-api")
     testImplementation project(path: ":base-gwtTestTools")
-    testImplementation project(path: ":base-gwt")
     compileOnly "net.wetheinter:gwt-user:2.8.0"
     compileOnly "net.wetheinter:gwt-dev:2.8.0"
     implementation "net.wti.core:xapi-fu:0.5.1"
