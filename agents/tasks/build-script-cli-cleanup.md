@@ -6,7 +6,9 @@
 
 ## Current evidence
 
-`--fast`/`-f` now implements the formerly ineffective skip-tool behavior in `liteBuild.sh`, with old aliases retained. Remaining concerns include string-based argument accumulation, an unused `all_args` value, `quickBuild.sh` using unquoted `$@`, and options whose effects differ between tool and main invocations.
+`--fast`/`-f` now implements the formerly ineffective skip-tool behavior in `liteBuild.sh`, with old aliases retained. Remaining concerns include string-based argument accumulation, an unused `all_args` value, and options whose effects differ between tool and main invocations.
+
+The quick launcher now forwards each argument unchanged. From the repository root, run `bash tests/quick-build-args.sh` to check its default invocation and quoted arguments.
 
 ## Desired outcome
 

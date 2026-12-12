@@ -36,8 +36,21 @@ The output is a platform-neutral ZIP plus a `.sha256` sidecar.
 
 ## Install and verify
 
-Extract the bundle into the root of an XApi checkout. It supplies `repoMvn/` and
-`.xapi-bootstrap/`; both paths are ignored by Git. Then verify every installed seed:
+Before extracting, compare the ZIP's SHA-256 with the publisher's checksum for
+that exact archive. If using the creator's matching sidecar, run this in the
+directory containing both files:
+
+```bash
+sha256sum --check xapi-bootstrap-seed-0.5.1.zip.sha256
+```
+
+On PowerShell, `Get-FileHash -Algorithm SHA256 -LiteralPath .\xapi-bootstrap-seed-0.5.1.zip`
+prints the ZIP digest for the same comparison. Different seed builds can share
+the filename and version.
+
+After a match, extract the archive into the root of a clean XApi checkout. It
+supplies the ignored `repoMvn/` and `.xapi-bootstrap/` trees. From the checkout
+root, check the installed files listed in `.xapi-bootstrap/MANIFEST.sha256`:
 
 ```bash
 ./bootstrap/verify-bundle.sh
