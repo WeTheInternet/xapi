@@ -48,6 +48,8 @@ import static net.wti.lang.parser.ast.visitor.ComposableXapiVisitor.whenMissingF
  */
 public interface XapiSchemaParser {
 
+    String INTERNAL_DECLARATION = "xapi.internal.declaration";
+
     static XapiSchemaParser fromView(MinimalProjectView root) {
         return root::getRootProject;
     }
@@ -979,7 +981,21 @@ public interface XapiSchemaParser {
 
                     switch (type) {
                         case internal:
+                            // Resolve once, before deduplication. Both node identity and the
+                            // name consumed by index and Gradle must describe the same target.
+                            // SchemaMap already creates a platform-specific edge for include.
+                            final PlatformModule declaration = expr.getExtra(INTERNAL_DECLARATION);
+                            if (name.indexOf(':') < 0 && !isSynthetic(expr)) {
+                                String owner = declaration == null ? mod.getPlatform() : declaration.getPlatform();
+                                name = new PlatformModule(owner, name).toStringStrict();
+                            }
                             platMod = platMod.edit(name);
+                            // A blanket requirement is expanded for every module, including
+                            // its provider. Only skip that inferred edge. Internal targets
+                            // share the project, so compare both platform and module.
+                            if (declaration != null && declaration.getModule() == null && mod.equals(platMod)) {
+                                return;
+                            }
                             break;
                         case external:
                             // extract gId and version from name, reducing name to a simple(r) string
@@ -1625,8 +1641,16 @@ public interface XapiSchemaParser {
         final Expression toRequire = attr.getExpression();
         final Pointer<String> platValue = Pointer.pointerTo(platform);
         final Pointer<String> modValue = Pointer.pointer();
-        final IndexNodePool nodePool = getNodePool();
         final Out1<PlatformModule> keyBuilder = () -> new PlatformModule(platValue.out1(), modValue.out1());
+        // A replacing platform replays its predecessor's requirements. Keep the
+        // original scope on the stored expression, separate from the consumer.
+        final In2<Expression, PlatformModule> storeInternal = (value, declaration) -> {
+            final Expression stored = (Expression) value.clone();
+            if (declaration != null && !isSynthetic(value)) {
+                stored.addExtra(INTERNAL_DECLARATION, declaration);
+            }
+            metadata.getDepsInternal().get(keyBuilder.out1()).add(stored);
+        };
         final In1<SchemaModule> insertModule = mod -> {
             modValue.in(mod.getName());
             ComposableXapiVisitor<Object> vis = whenMissingFail(XapiSchemaParser.class, () -> "Illegal contents for a require=... attribute");
@@ -1634,7 +1658,8 @@ public interface XapiSchemaParser {
             // Reusable handler for ALL requires expressions (platform-level + module-level).
             // This ensures we always use the same visitor logic for pair.getKeyString().
             vis.withJsonContainerRecurse(In2.ignoreAll())
-                    .withJsonPairTerminal((pair, ctx)->{
+                    .withJsonPairTerminal((pair, context) -> {
+                        final PlatformModule declaration = (PlatformModule) context;
                         switch (pair.getKeyString()) {
                             case "unknown":
                             case "project": {
@@ -1644,9 +1669,7 @@ public interface XapiSchemaParser {
                                 break;
                             }
                             case "internal": {
-                                metadata.getDepsInternal()
-                                        .get(keyBuilder.out1())
-                                        .add(clonePairForStorage(pair));
+                                storeInternal.in(pair, declaration);
                                 break;
                             }
                             case "external": {
@@ -1676,7 +1699,8 @@ public interface XapiSchemaParser {
                                         .withJsonMapOnly((json, ignore) -> {
                                             for (JsonPairExpr childPair : json.getPairs()) {
                                                 try (Do.Closeable lease = modValue.borrow(childPair.getKeyString())) {
-                                                    childPair.getValueExpr().accept(vis, null);
+                                                    childPair.getValueExpr().accept(vis, declaration == null ? null :
+                                                            declaration.edit(null, childPair.getKeyString()));
                                                 }
                                             }
                                             // do not recurse, we sent the children to main visitor (vis) already.
@@ -1687,9 +1711,7 @@ public interface XapiSchemaParser {
                             default:
                                 try {
                                     Integer.parseInt(pair.getKeyString());
-                                    metadata.getDepsInternal()
-                                            .get(keyBuilder.out1())
-                                            .add(pair.getValueExpr());
+                                    storeInternal.in(pair.getValueExpr(), declaration);
                                 } catch (NumberFormatException failed) {
                                     throw new UnsupportedOperationException(pair.getKeyString() + " is not a valid requires = {} key");
                                 }
@@ -1701,9 +1723,9 @@ public interface XapiSchemaParser {
             // The replacement chain is *not* inheritance; it is a platform relationship.
             applyPlatformRequiresChain(metadata, platValue.out1(), vis);
 
-            // Next: apply module-level requires (these add on top of platform-level).
+            // Replay the local attribute with the same owner. Synthetic includes keep their own scope.
             if (toRequire != null) {
-                toRequire.accept(vis, null);
+                toRequire.accept(vis, new PlatformModule(platform, null));
             }
         };
         moduleSource.in(insertModule);
@@ -1759,11 +1781,12 @@ public interface XapiSchemaParser {
             if (!applied.addIfMissing(platformDef)) {
                 continue;
             }
+            final PlatformModule declaration = new PlatformModule(platformDef.getName(), null);
             platformDef.getAttribute("requires")
                     .mapIfPresent(UiAttrExpr::getExpression)
                     .readIfPresent(expr -> {
                         if (expr != null) {
-                            expr.accept(vis, null);
+                            expr.accept(vis, declaration);
                         }
                     });
 
@@ -1771,7 +1794,7 @@ public interface XapiSchemaParser {
                     .mapIfPresent(UiAttrExpr::getExpression)
                     .readIfPresent(expr -> {
                         if (expr != null) {
-                            expr.accept(vis, null);
+                            expr.accept(vis, declaration);
                         }
                     });
         }

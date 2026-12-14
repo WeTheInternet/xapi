@@ -52,7 +52,7 @@ public class PlatformModule implements CharSequence {
         if (bits.length > 2) {
             throw new IllegalArgumentException("A platform:module pair cannot have more than one : \nyou sent " + platModStr);
         }
-        return new PlatformModule(bits.length < 2 ? defaultModule.toString() : bits[0], bits.length == 2 ? bits[1] : bits[0]);
+        return new PlatformModule(bits.length < 2 ? defaultPlatform.toString() : bits[0], bits.length == 2 ? bits[1] : bits[0]);
     }
 
     public String getPlatform() {
