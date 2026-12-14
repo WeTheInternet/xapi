@@ -48,6 +48,8 @@ import static net.wti.lang.parser.ast.visitor.ComposableXapiVisitor.whenMissingF
  */
 public interface XapiSchemaParser {
 
+    String INTERNAL_DECLARING_PLATFORM = "xapi.internal.declaredPlatform";
+
     static XapiSchemaParser fromView(MinimalProjectView root) {
         return root::getRootProject;
     }
@@ -979,6 +981,15 @@ public interface XapiSchemaParser {
 
                     switch (type) {
                         case internal:
+                            // Resolve once, before deduplication. Both node identity and the
+                            // name consumed by index and Gradle must describe the same target.
+                            if (name.indexOf(':') < 0) {
+                                String declared = expr.getExtra(INTERNAL_DECLARING_PLATFORM);
+                                if (declared == null) {
+                                    declared = mod.getPlatform();
+                                }
+                                name = new PlatformModule(declared, name).toStringStrict();
+                            }
                             platMod = platMod.edit(name);
                             break;
                         case external:
@@ -1644,9 +1655,13 @@ public interface XapiSchemaParser {
                                 break;
                             }
                             case "internal": {
-                                metadata.getDepsInternal()
-                                        .get(keyBuilder.out1())
-                                        .add(clonePairForStorage(pair));
+                                // An ancestor's requires can be replayed for a replacing
+                                // platform. Keep its owner separate from the consumer key.
+                                final Expression stored = clonePairForStorage(pair);
+                                if (ctx instanceof String) {
+                                    stored.addExtra(INTERNAL_DECLARING_PLATFORM, ctx);
+                                }
+                                metadata.getDepsInternal().get(keyBuilder.out1()).add(stored);
                                 break;
                             }
                             case "external": {
@@ -1676,7 +1691,7 @@ public interface XapiSchemaParser {
                                         .withJsonMapOnly((json, ignore) -> {
                                             for (JsonPairExpr childPair : json.getPairs()) {
                                                 try (Do.Closeable lease = modValue.borrow(childPair.getKeyString())) {
-                                                    childPair.getValueExpr().accept(vis, null);
+                                                    childPair.getValueExpr().accept(vis, ctx);
                                                 }
                                             }
                                             // do not recurse, we sent the children to main visitor (vis) already.
@@ -1763,7 +1778,7 @@ public interface XapiSchemaParser {
                     .mapIfPresent(UiAttrExpr::getExpression)
                     .readIfPresent(expr -> {
                         if (expr != null) {
-                            expr.accept(vis, null);
+                            expr.accept(vis, platformDef.getName());
                         }
                     });
 
@@ -1771,7 +1786,7 @@ public interface XapiSchemaParser {
                     .mapIfPresent(UiAttrExpr::getExpression)
                     .readIfPresent(expr -> {
                         if (expr != null) {
-                            expr.accept(vis, null);
+                            expr.accept(vis, platformDef.getName());
                         }
                     });
         }
