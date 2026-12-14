@@ -208,4 +208,58 @@ assert pm.parse("probe") == pm.parse("main:main").edit("probe")
         where:
         target << ['main', 'probe']
     }
+
+    def "sample uses the closest predecessor when parent=#parentAlias and child=#childAlias"() {
+        given:
+        String parent = parentAlias ? """, <impl published=true ${parentAlias}="main" />""" : ''
+        String child = childAlias ? """<impl published=true ${childAlias}="$base" />""" : 'impl'
+        // Only main is inherited while requirements are replayed. The child adds the probe modules.
+        put('schema.xapi', """<xapi-schema name="sampleBuild" group="example" version="1"
+            platforms=[<main published=true publishSource=true requires={ @transitive internal: "probe" } />,
+                <alt published=true publishSource=true requires={ @transitive internal: "probe" } />$parent]
+            modules=[main] projects=[<lib multiplatform=true
+                platforms=[main,alt,$child,
+                    <sample published=true needSource=true replace="impl"
+                        requires={ @transitive internal: "main:other" } />]
+                modules=[<main published=true />, <probe published=true />, <other published=true />] />] />""")
+        ['main','alt','impl','other','probe','altProbe','implProbe','sampleProbe'].each { key ->
+            put("lib/src/$key/java/Fixture.java", "class ${key.capitalize()}Fixture {}")
+        }
+        String sentinel = probe.capitalize() + 'Fixture'
+        put('lib/src/sample/java/Leaf.java', "class Leaf { ImplFixture middle; $sentinel required; }")
+
+        when:
+        runner(':lib-sample:compileJava', ':lib-sample:generatePomFileForXapiPublication',
+            ':lib-sample-sources:generatePomFileForXapiPublication').build()
+
+        then:
+        // Compilation may succeed through impl even when the direct sample requirement was lost.
+        assertEdge('sample', probe, probe == 'probe' ? 'altProbe' : 'probe')
+        assertEdge('sample', 'impl', 'sampleProbe')
+        assertEdge('impl', base, base == 'main' ? 'alt' : 'main')
+        !new File(root, 'build/xindex/path/_lib/sample/in/_lib/implProbe').exists()
+        File src = new File(root, 'lib/src/sample')
+        File raw = new File(src, 'build/srcModSample')
+        new File(raw, 'libSample-sources.gradle').text.count("api project(path: \":lib-${probe}-sources\")") == 1
+        assertProbePom(src, artifact, 'compile')
+        assertProbePom(raw, artifact + '-sources', 'compile')
+
+        when:
+        // Keep the module and source root intact, and remove only the expected class.
+        put("lib/src/$probe/java/Fixture.java", 'class RenamedFixture {}')
+        def result = runner(':lib-sample:compileJava').buildAndFail()
+
+        then:
+        result.output.contains('cannot find symbol')
+        result.output.contains(sentinel)
+
+        where:
+        parentAlias | childAlias | base   | probe      | artifact
+        null        | 'replace'  | 'main' | 'probe'    | 'lib-probe'
+        null        | 'replaces' | 'main' | 'probe'    | 'lib-probe'
+        'replace'   | null       | 'main' | 'probe'    | 'lib-probe'
+        'replaces'  | null       | 'main' | 'probe'    | 'lib-probe'
+        'replace'   | 'replaces' | 'alt'  | 'altProbe' | 'lib-probe-alt'
+        'replaces'  | 'replace'  | 'alt'  | 'altProbe' | 'lib-probe-alt'
+    }
 }

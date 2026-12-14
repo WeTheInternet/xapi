@@ -1515,16 +1515,15 @@ public interface XapiSchemaParser {
         // Merge replace/replaces as UNARY closest-wins (and mutually exclusive):
         // - if target already has either, do nothing
         // - else, take whichever of replace/replaces exists on source
-        if (!target.hasAttribute("replace")) {
-            if (source.hasAttribute("replace")) {
-                final Maybe<UiAttrExpr> rep = source.getAttribute("replace");
-                rep.readIfPresent(attr -> {
-                    final Expression expr = attr.getExpression();
-                    if (expr != null) {
-                        target.addAttribute("replace", expr.clone());
-                    }
-                });
-            }
+        // Reading an absent attribute can leave an empty key in the multimap.
+        if (target.getAttribute("replace").isAbsent() && target.getAttribute("replaces").isAbsent()) {
+            final Maybe<UiAttrExpr> singular = source.getAttribute("replace");
+            final Maybe<UiAttrExpr> replacement = singular.isPresent() ? singular : source.getAttribute("replaces");
+            replacement.readIfPresent(attr -> {
+                if (attr.getExpression() != null) {
+                    target.addAttribute(false, (UiAttrExpr) attr.clone());
+                }
+            });
         }
 
         // Any other attrs: closest-wins.

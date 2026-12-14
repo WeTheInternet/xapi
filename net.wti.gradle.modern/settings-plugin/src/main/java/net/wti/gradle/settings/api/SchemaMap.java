@@ -509,11 +509,11 @@ public class SchemaMap implements HasAllProjects {
                     child.addModule(module);
                 }
                 for (SchemaPlatform platform : into.getAllPlatforms()) {
-                    child.addPlatform(platform);
+                    child.inheritPlatform(platform);
                 }
             } else {
                 child.addModule(into.getDefaultModule());
-                child.addPlatform(into.getDefaultPlatform());
+                child.inheritPlatform(into.getDefaultPlatform());
             }
         } else {
             child.addModule(into.getDefaultModule());

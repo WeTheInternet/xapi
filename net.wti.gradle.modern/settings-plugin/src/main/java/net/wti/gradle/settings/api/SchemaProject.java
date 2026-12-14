@@ -158,9 +158,19 @@ public class SchemaProject implements Named, HasPath {
                 );
                 continue;
             }
-            child.addPlatform(result);
+            child.inheritPlatform(result);
         }
         return result;
+    }
+
+    void inheritPlatform(SchemaPlatform inherited) {
+        final SchemaPlatform local = findPlatform(inherited.getName());
+        // The parsed child already resolved the nearest replacement. Keep it while
+        // still merging ancestor flags through the ordinary addPlatform path.
+        if (local != null && local.getReplace() != null && !local.getReplace().equals(inherited.getReplace())) {
+            inherited = inherited.update(local);
+        }
+        addPlatform(inherited);
     }
 
     @Override
