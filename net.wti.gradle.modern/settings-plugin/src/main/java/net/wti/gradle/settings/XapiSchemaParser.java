@@ -983,7 +983,8 @@ public interface XapiSchemaParser {
                         case internal:
                             // Resolve once, before deduplication. Both node identity and the
                             // name consumed by index and Gradle must describe the same target.
-                            if (name.indexOf(':') < 0) {
+                            // SchemaMap already creates a platform-specific edge for include.
+                            if (name.indexOf(':') < 0 && !isSynthetic(expr)) {
                                 String declared = expr.getExtra(INTERNAL_DECLARING_PLATFORM);
                                 if (declared == null) {
                                     declared = mod.getPlatform();

@@ -90,6 +90,21 @@ class InternalDeclarationTest extends Specification {
         !new File(root, 'build/xindex/path/_lib/sample/in/_lib/probe').exists()
     }
 
+    def "a synthetic include does not become a second dependency on the same project"() {
+        given:
+        put('lib/lib.xapi', '''<xapi-schema inherit=false multiplatform=true
+            platforms=[impl] modules=[<main include=[bridge] />, bridge] />''')
+        put('lib/src/impl/java/Client.java', 'class Client { Bridge bridge; }')
+        put('lib/src/implBridge/java/Bridge.java', 'public class Bridge {}')
+
+        when:
+        runner(':lib-impl:compileJava').build()
+
+        then:
+        String script = new File(root, 'lib/src/impl/libImpl.gradle').text
+        script.count('project(path: ":lib-implBridge")') == 1
+    }
+
     def "a bare name takes the default platform even when the default module is different"() {
         given:
         put('lib/lib.xapi', '''<xapi-schema inherit=false multiplatform=true
