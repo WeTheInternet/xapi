@@ -1,5 +1,6 @@
 package net.wti.gradle.settings.plugin
 
+import groovy.xml.XmlSlurper
 import org.gradle.testkit.runner.GradleRunner
 import spock.lang.Specification
 import spock.lang.TempDir
@@ -126,5 +127,85 @@ assert pm.parse("probe") == pm.parse("main:main").edit("probe")
         then:
         assertEdge('main', 'probe', 'auxProbe')
         new File(root, 'build/xindex/coord/example/lib/1/internal/probe').file
+    }
+
+    def "blanket #form requirements keep the declaring platform with inherited probe=#inheritedProbe"() {
+        given:
+        // Include a distinct requirement on sample to trigger replay of the impl declaration.
+        String inherited = inheritedProbe ? 'main,probe' : 'main'
+        put('schema.xapi', """<xapi-schema name="sampleBuild" group="example" version="1"
+            platforms=[<main published=true />,
+                <impl published=true replace="main" requires=$form />,
+                <sample published=true needSource=true replace="impl" requires={ @transitive internal: "main:other" } />]
+            modules=[$inherited]
+            projects=[<lib multiplatform=true platforms=[main,impl,sample]
+                modules=[<main published=true />, <probe published=true />, <other published=true />] />] />""")
+        ['main','probe','other','impl','sampleProbe'].each { key ->
+            put("lib/src/$key/java/Fixture.java", "class ${key.capitalize()}Fixture {}")
+        }
+        put('lib/src/implProbe/java/Owned.java', 'public class Owned {}')
+        put('lib/src/sample/java/Client.java', 'class Client { Owned value; }')
+
+        when:
+        runner(':lib-sample:compileJava', ':lib-sample:generatePomFileForXapiPublication',
+            ':lib-sample-sources:generatePomFileForXapiPublication').build()
+
+        then:
+        File index = new File(root, 'build/xindex/path/_lib')
+        !new File(index, 'implProbe/in/_lib/implProbe').exists()
+        !new File(index, 'implProbe/out/_lib/implProbe').exists()
+        new File(index, 'impl/in/_lib/implProbe/link').text == '_lib/implProbe'
+        new File(index, 'sample/in/_lib/implProbe/link').text == '_lib/implProbe'
+        new File(index, 'implProbe/out/_lib/sample/link').text == '_lib/sample'
+        !new File(index, 'sample/in/_lib/sampleProbe').exists()
+        !new File(index, 'sample/in/_lib/probe').exists()
+        // The replacement and the replayed requirement have different scopes.
+        // A same-named module on another platform is still a valid provider.
+        String probe = new File(root, 'lib/src/sampleProbe/libSampleProbe.gradle').text
+        probe.contains('api project(path: ":lib-implProbe")')
+        probe.contains('implementation project(path: ":lib-implProbe")') == inheritedProbe
+        File src = new File(root, 'lib/src/sample')
+        String script = new File(src, 'libSample.gradle').text
+        script.count('implementation project(path: ":lib-implProbe")') == 1
+        !script.contains('":lib-sampleProbe"')
+        String raw = new File(src, 'build/srcModSample/libSample-sources.gradle').text
+        raw.count('api project(path: ":lib-implProbe-sources")') == 1
+        !raw.contains('":lib-sampleProbe-sources"')
+        assertProbePom(src, 'lib-probe-impl', 'runtime')
+        assertProbePom(new File(src, 'build/srcModSample'), 'lib-probe-impl-sources', 'compile')
+
+        where:
+        form                           | inheritedProbe
+        '{ internal: "probe" }'         | true
+        '["probe"]'                     | false
+        '["probe"]'                     | true
+        '{ internal: { impl: probe } }' | true
+    }
+
+    void assertProbePom(File project, String expected, String scope) {
+        def pom = new XmlSlurper().parse(new File(project, 'build/publications/xapi/pom-default.xml'))
+        def probes = pom.dependencies.dependency.findAll { it.artifactId.text().startsWith('lib-probe') }
+        assert probes.collect { [it.artifactId.text(), it.scope.text()] } == [[expected, scope]]
+    }
+
+    def "explicit module requirement on #target still exposes a cycle"() {
+        given:
+        put('lib/lib.xapi', """<xapi-schema inherit=false multiplatform=true
+            platforms=[main, <impl modules=[
+                <main requires={ internal: "$target" } />,
+                <probe requires={ internal: "main" } />
+            ] />] modules=[main,probe] />""")
+        put('lib/src/impl/java/Client.java', 'class Client {}')
+        put('lib/src/implProbe/java/Probe.java', 'class Probe {}')
+
+        when:
+        def result = runner(':lib-impl:compileJava').buildAndFail()
+
+        then:
+        result.output.contains('Circular dependency') || result.output.contains('Cannot include yourself') ||
+            result.output.contains('Illegal XApi dependency cycle')
+
+        where:
+        target << ['main', 'probe']
     }
 }
