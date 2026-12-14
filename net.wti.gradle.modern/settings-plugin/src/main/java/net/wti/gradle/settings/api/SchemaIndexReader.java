@@ -10,7 +10,9 @@ import javax.annotation.Nonnull;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import static java.util.Collections.unmodifiableList;
 import static net.wti.gradle.settings.api.QualifiedModule.mangleProjectPath;
@@ -196,53 +198,37 @@ public class SchemaIndexReader implements SchemaDirs {
 
     public boolean checkLive(final String projectPath, final String platMod, final SearchDir searchDir) {
         final String key = projectPath + "@" + platMod;
-        return livenessCheck.computeIfAbsent(key, ()-> {
-            File pathDir = new File(indexDir, "path");
-            File projectDir = new File(pathDir, projectPath);
-            final File moduleDir = new File(projectDir, platMod);
-            // hm... we may want to get more picky, like "check for sources file", "check for explicit 'create this' flag", etc.
-            File liveFile = new File(moduleDir, "live");
-            String liveValue = "0";
-            if (liveFile.exists()) {
-                liveValue = readFile(liveFile);
-            }
-            if ("0".equals(liveValue)) {
-                // definitely ignore
-                return false;
-            }
-            if ("1".equals(liveValue)) {
-                // check for in links
-                File inDir = new File(moduleDir, "in");
-                if (!inDir.exists()) {
-                    return false;
-                }
-                final File[] ins = inDir.listFiles();
-                if (ins == null) {
-                    return false;
-                }
-                File outDir = new File(moduleDir, "out");
-                if (!outDir.exists()) {
-                    return false;
-                }
-                final File[] outs = outDir.listFiles();
-                if (outs == null) {
-                    return false;
-                }
-
-                if (searchDir == SearchDir.in || checkIfDirHasLiveness(outs, SearchDir.out)) { // should be out-only
-                    if (searchDir == SearchDir.out || checkIfDirHasLiveness(ins, SearchDir.in)) {
-                        return true;
-                    }
-                }
-                return false;
-            } else {
-                // 2 or greater: definitely live
-                return true;
-            }
-        });
+        // Only cache completed queries. A path cut short by a back edge says
+        // nothing about the same node reached from another starting point.
+        return livenessCheck.computeIfAbsent(key, () ->
+            checkLive(projectPath, platMod, searchDir, new HashSet<>()));
     }
 
-    private boolean checkIfDirHasLiveness(final File[] ins, final SearchDir searchDir) {
+    private boolean checkLive(final String projectPath, final String platMod,
+                              final SearchDir searchDir, final Set<File> visited) {
+        File pathDir = new File(indexDir, "path");
+        File projectDir = new File(pathDir, projectPath);
+        final File moduleDir = new File(projectDir, platMod);
+        final File liveFile = new File(moduleDir, "live");
+        final String liveValue = liveFile.exists() ? readFile(liveFile) : "0";
+        if (!"1".equals(liveValue)) {
+            return !"0".equals(liveValue);
+        }
+
+        final File inDir = new File(moduleDir, "in");
+        final File outDir = new File(moduleDir, "out");
+        final File[] ins = inDir.listFiles();
+        final File[] outs = outDir.listFiles();
+        if (ins == null || outs == null) {
+            return false;
+        }
+        // A bridge can occur on both searches. Track its in/ and out/ directories
+        // separately and keep trying sibling links after a back edge.
+        return (searchDir == SearchDir.in || (visited.add(outDir) && checkIfDirHasLiveness(outs, SearchDir.out, visited)))
+            && (searchDir == SearchDir.out || (visited.add(inDir) && checkIfDirHasLiveness(ins, SearchDir.in, visited)));
+    }
+
+    private boolean checkIfDirHasLiveness(final File[] ins, final SearchDir searchDir, final Set<File> visited) {
         for (File projIn : ins) {
             final File[] platModIn = projIn.listFiles();
             if (platModIn == null) {
@@ -255,7 +241,7 @@ public class SchemaIndexReader implements SchemaDirs {
                     // if the target of this link is live, then so are we.
                     final String targetPlatmod = platModDir.getName();
                     final String targetProject = projIn.getName();
-                    if (checkLive(targetProject, targetPlatmod, searchDir)) {
+                    if (checkLive(targetProject, targetPlatmod, searchDir, visited)) {
                         return true;
                     }
                 }
