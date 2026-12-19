@@ -1,0 +1,18 @@
+<xapi-dsl
+  name = "meter-contract"
+  packageName = "net.wti.fixture.measurement"
+  version = "1"
+  description = "Second independent name, package, root and scalar types."
+  rootTag = "meter-sample"
+  elements = [
+    <element-def name = "meter-sample"
+      attributes = {
+        sampleId : <string required = true />,
+        reading : <integer required = true />,
+        verified : <bool required = false default = false />,
+        banner : <string required = false default = "alpha\r\n\"\\;" />
+      }
+      elements = {}
+    /element-def>
+  ]
+/xapi-dsl>

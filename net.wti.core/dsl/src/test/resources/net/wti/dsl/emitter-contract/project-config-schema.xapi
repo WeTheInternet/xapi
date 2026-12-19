@@ -1,0 +1,18 @@
+<xapi-dsl
+  name = "project-config-contract"
+  packageName = "net.wti.fixture.projectconfig"
+  version = "1"
+  description = "Synthetic project shape; references and commands are inert text."
+  rootTag = "project-config"
+  elements = [
+    <element-def name = "project-config"
+      attributes = {
+        projectId : <string required = true />,
+        categoryRefs : <list element = <string /> required = true />,
+        label : <string required = false />,
+        marker : <string required = false />
+      }
+      elements = {}
+    /element-def>
+  ]
+/xapi-dsl>
