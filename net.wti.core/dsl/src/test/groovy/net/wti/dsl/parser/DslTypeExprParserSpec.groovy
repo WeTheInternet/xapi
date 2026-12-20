@@ -80,7 +80,7 @@ final class DslTypeExprParserSpec extends Specification {
         final MethodCallExpr manyCall =
                 new MethodCallExpr(null, "many", Collections.<Expression>singletonList(stringExpr))
         final MethodCallExpr mapCall =
-                new MethodCallExpr(null, "map", Arrays.<Expression>asList(boolExpr, stringExpr, nameExpr))
+                new MethodCallExpr(null, "map", Arrays.<Expression>asList(stringExpr, boolExpr, nameExpr))
 
         then:
         final DslTypeOne one = (DslTypeOne) DslTypeExprParser.parse(oneCall)
@@ -92,7 +92,7 @@ final class DslTypeExprParserSpec extends Specification {
 
         and:
         final DslTypeMap map = (DslTypeMap) DslTypeExprParser.parse(mapCall)
-        map.getKeyType() instanceof DslTypeBoolean
-        map.getValueChoices()*.class == [DslTypeString, DslTypeName]
+        map.getKeyType() instanceof DslTypeString
+        map.getValueChoices()*.class == [DslTypeBoolean, DslTypeName]
     }
 }
