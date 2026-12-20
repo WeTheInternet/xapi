@@ -17,8 +17,8 @@ existing servlet authentication. Its focused test command, from `net.wti.core/`,
   failure. Missing refresh authorization or a revoked grant requires reconnect.
   Disconnect invalidates pending results locally, not at the provider.
 
-A Google adapter should be opt-in and exercise the existing seams before adding
-shared API. Use an established Google Java OAuth client and OIDC verification.
+Google is an opt-in adapter in [`../auth-google`](../auth-google). Exercise provider seams before adding
+shared API. Use established OAuth and OIDC libraries.
 For native apps, use platform-appropriate installed-app authorization in an
 external browser. Ask for resource scopes separately from login. Keep optional
 Google-specific request options in the adapter (or a namespaced, defensively
