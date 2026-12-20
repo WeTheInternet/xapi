@@ -1,6 +1,7 @@
 package net.wti.dsl.parser
 
-import net.wti.dsl.test.AbstractDslSpec
+import net.wti.dsl.schema.DslSchema
+import net.wti.dsl.schema.DslSchemaCompiler
 import net.wti.dsl.type.DslTypeBoolean
 import net.wti.dsl.type.DslTypeInteger
 import net.wti.dsl.type.DslTypeMany
@@ -11,13 +12,11 @@ import net.wti.dsl.type.DslTypeOne
 import net.wti.dsl.type.DslTypeQualifiedName
 import net.wti.dsl.type.DslTypeRef
 import net.wti.dsl.type.DslTypeString
-import net.wti.dsl.type.DslTypeTypedMap
 import net.wti.lang.parser.JavaParser
 import net.wti.lang.parser.ast.expr.Expression
 import net.wti.lang.parser.ast.expr.MethodCallExpr
 import net.wti.lang.parser.ast.expr.UiContainerExpr
-import spock.lang.Shared
-import xapi.fu.itr.MappedIterable
+import spock.lang.Specification
 
 ///
 /// DslTypeExprParserSpec:
@@ -25,13 +24,7 @@ import xapi.fu.itr.MappedIterable
 /// Exercises parsing of type expressions from real xapi-dsl resource files,
 /// so tests stay aligned with the DSL authoring surface syntax.
 ///
-final class DslTypeExprParserSpec extends AbstractDslSpec {
-
-    @Shared
-    private static final String TEST_DSL = "/META-INF.xapi/test-dsl.xapi"
-
-    @Shared
-    private static final String SIMPLE_DSL = "/META-INF.xapi/simple-dsl.xapi"
+final class DslTypeExprParserSpec extends Specification {
 
     def "parse primitive type tags"() {
         given:
@@ -51,49 +44,35 @@ final class DslTypeExprParserSpec extends AbstractDslSpec {
         DslTypeExprParser.parse(namePairExpr) instanceof DslTypeNamePair
     }
 
-    def "parse map and typeRef from real xapi-dsl test resources"() {
-        ///
-        /// This test uses the same META-INF resources as other DSL specs,
-        /// and asserts we can locate and parse representative typeExpr forms.
-        ///
-        given: "an xapi-dsl document parsed from resources"
-        final MappedIterable<Expression> sourceAst = astFromResource(TEST_DSL)
-        final Expression rootExpr = sourceAst.iterator().next()
-        assert rootExpr instanceof UiContainerExpr
+    def "the child props map in test-dsl has string keys and string values"() {
+        given:
+        final DslModel model = new DslParser().parseResource("META-INF/xapi/test-dsl.xapi")
 
-        final UiContainerExpr root = (UiContainerExpr) rootExpr
-
-        and: "a helper to parse a subtree back into a UiContainerExpr"
-        final String sourceText = root.toSource()
-        final UiContainerExpr reparsed = JavaParser.parseXapi(new ByteArrayInputStream(sourceText.getBytes("UTF-8")))
-
-        when: "we scan for any <typeRef .../> usage"
-        final List<UiContainerExpr> allTags = collectAllTags(reparsed)
-        final UiContainerExpr typeRefExpr = allTags.find { UiContainerExpr it -> it.getName() == "typeRef" }
+        when:
+        final DslSchema schema = new DslSchemaCompiler().compile(model)
+        final DslTypeMap props = schema.getElement("child").getAttribute("props").getType()
 
         then:
-        typeRefExpr == null || DslTypeExprParser.parse(typeRefExpr) instanceof DslTypeRef
+        props.getKeyType() instanceof DslTypeString
+        props.getValueChoices()*.class == [DslTypeString]
     }
 
-    ///
-    /// Collects all UiContainerExpr nodes in a tree.
-    ///
-    private static List<UiContainerExpr> collectAllTags(final UiContainerExpr root) {
-        final List<UiContainerExpr> out = new ArrayList<>()
-        out.add(root)
-        final List<Expression> kids = root.getBody() == null ? Collections.<Expression>emptyList() : root.getBody().getChildren()
-        for (final Expression child : kids) {
-            if (child instanceof UiContainerExpr) {
-                out.addAll(collectAllTags((UiContainerExpr) child))
-            }
-        }
-        return out
+    def "typeRef preserves the declared alias"() {
+        given:
+        final UiContainerExpr expr = JavaParser.parseXapi(new StringReader('<typeRef name="Label" />'), true)
+
+        when:
+        final DslTypeRef ref = DslTypeExprParser.parse(expr)
+
+        then:
+        ref.getAliasName() == "Label"
     }
 
     def "parse one/many/map from call syntax"() {
         given:
         final UiContainerExpr stringExpr = new UiContainerExpr("string")
         final UiContainerExpr nameExpr = new UiContainerExpr("name")
+        final UiContainerExpr boolExpr = new UiContainerExpr("bool")
 
         when:
         final MethodCallExpr oneCall =
@@ -101,7 +80,7 @@ final class DslTypeExprParserSpec extends AbstractDslSpec {
         final MethodCallExpr manyCall =
                 new MethodCallExpr(null, "many", Collections.<Expression>singletonList(stringExpr))
         final MethodCallExpr mapCall =
-                new MethodCallExpr(null, "map", Arrays.<Expression>asList(stringExpr, nameExpr))
+                new MethodCallExpr(null, "map", Arrays.<Expression>asList(stringExpr, boolExpr, nameExpr))
 
         then:
         final DslTypeOne one = (DslTypeOne) DslTypeExprParser.parse(oneCall)
@@ -113,6 +92,7 @@ final class DslTypeExprParserSpec extends AbstractDslSpec {
 
         and:
         final DslTypeMap map = (DslTypeMap) DslTypeExprParser.parse(mapCall)
-        map.getValueChoices()*.class == [DslTypeString, DslTypeName]
+        map.getKeyType() instanceof DslTypeString
+        map.getValueChoices()*.class == [DslTypeBoolean, DslTypeName]
     }
 }
