@@ -12,7 +12,7 @@
     <element-def
       name = "a"
       attributes = {
-        name : <int required=true />
+        name : <integer required=true />
       }
       elements = { }
     /element-def>
