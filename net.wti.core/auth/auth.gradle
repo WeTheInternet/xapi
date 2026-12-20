@@ -1,0 +1,15 @@
+plugins {
+    id 'groovy'
+}
+
+repositories.mavenCentral()
+dependencies {
+    testImplementation xapiLib.spock
+    testRuntimeOnly xapiLib.junit5platform
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+description = 'Optional provider-neutral external identity and grant lifecycle'
