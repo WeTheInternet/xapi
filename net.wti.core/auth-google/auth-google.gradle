@@ -1,0 +1,17 @@
+plugins {
+    id 'groovy'
+}
+
+repositories.mavenCentral()
+dependencies {
+    api project(':xapi-auth')
+    implementation 'com.nimbusds:oauth2-oidc-sdk:11.38.1'
+    testImplementation xapiLib.spock
+    testRuntimeOnly xapiLib.junit5platform
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+description = 'Opt-in Google OIDC identity adapter for desktop applications'
