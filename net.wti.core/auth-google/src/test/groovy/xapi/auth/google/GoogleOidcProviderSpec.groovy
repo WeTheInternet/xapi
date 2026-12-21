@@ -15,7 +15,7 @@ import com.nimbusds.oauth2.sdk.pkce.CodeChallenge
 import com.nimbusds.oauth2.sdk.pkce.CodeChallengeMethod
 import com.nimbusds.oauth2.sdk.pkce.CodeVerifier
 import com.nimbusds.oauth2.sdk.util.URLUtils
-import com.nimbusds.openid.connect.sdk.validators.IDTokenValidator
+import com.nimbusds.jose.jwk.source.ImmutableJWKSet
 import com.nimbusds.jose.util.JSONObjectUtils
 import spock.lang.Shared
 import spock.lang.Specification
@@ -41,10 +41,8 @@ class GoogleOidcProviderSpec extends Specification {
 
     final TestClock clock = new TestClock()
     final FakeTransport transport = new FakeTransport()
-    final IDTokenValidator validator = new IDTokenValidator(GoogleOidcProvider.ISSUER, new ClientID(CLIENT),
-        JWSAlgorithm.RS256, new JWKSet(fixtureKey.toPublicJWK()))
     final GoogleOidcProvider provider = new GoogleOidcProvider(new ClientID(CLIENT), 'fictional-secret',
-        clock, ({ Runnable job -> job.run() } as Executor), validator, transport)
+        clock, ({ Runnable job -> job.run() } as Executor), new ImmutableJWKSet(new JWKSet(fixtureKey.toPublicJWK())), transport)
 
     def 'one desktop login uses state, nonce and S256 to establish a verified Google identity'() {
         given:
@@ -93,12 +91,32 @@ class GoogleOidcProviderSpec extends Specification {
         connection.ensureConnected().toCompletableFuture().get().state == DISCONNECTED
     }
 
-    def 'rejects a nonmatching loopback or state before calling the token endpoint'() {
+    def 'accepts a signed legacy Google issuer and returns the canonical identity'() {
         given:
         def login = provider.begin(CALLBACK, false)
+        def query = queryOf(login.authorizationUri)
+        transport.ok(idToken(query.nonce[0], 'accounts.google.com'))
+
+        when:
+        def result = provider.complete(login, callbackFor(query)).ensureConnected().toCompletableFuture().get()
+
+        then:
+        result.state == CONNECTED
+        result.identity.issuer == ISSUER
+        result.identity.subject == SUBJECT
+    }
+
+    def 'rejects a nonmatching callback #part before calling the token endpoint'() {
+        given:
+        def login = provider.begin(CALLBACK, false)
+        def query = queryOf(login.authorizationUri)
+        def valid = callbackFor(query).toString()
+        def callback = part == 'path' ? valid.replace('/callback?', '/wrong?')
+            : part == 'state' ? valid.replace(query.state[0], 'other-state')
+            : valid.replace('iss=https://accounts.google.com', 'iss=accounts.google.com')
 
         expect:
-        !queryOf(login.authorizationUri).containsKey('access_type')
+        !query.containsKey('access_type')
 
         when:
         provider.complete(login, URI.create(callback))
@@ -108,8 +126,7 @@ class GoogleOidcProviderSpec extends Specification {
         transport.requests.empty
 
         where:
-        callback << ['http://127.0.0.1:37101/callback?code=fixture&state=other&iss=https://accounts.google.com',
-                     'http://127.0.0.1:37101/wrong?code=fixture&state=other&iss=https://accounts.google.com']
+        part << ['path', 'state', 'issuer']
     }
 
     def 'rejects a login older than its callback window'() {

@@ -2,6 +2,7 @@ package xapi.auth.google;
 
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
 import com.nimbusds.jose.proc.JWSVerificationKeySelector;
 import com.nimbusds.jose.proc.SecurityContext;
@@ -57,6 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /** Google desktop OAuth/OIDC using only OpenID identity scope and an external browser. */
 public final class GoogleOidcProvider implements IdentityProvider {
     static final Issuer ISSUER = new Issuer("https://accounts.google.com");
+    private static final Issuer LEGACY_TOKEN_ISSUER = new Issuer("accounts.google.com");
     private static final URI AUTHORIZE = URI.create("https://accounts.google.com/o/oauth2/v2/auth");
     private static final URI TOKEN = URI.create("https://oauth2.googleapis.com/token");
     private static final URI JWKS = URI.create("https://www.googleapis.com/oauth2/v3/certs");
@@ -68,6 +70,7 @@ public final class GoogleOidcProvider implements IdentityProvider {
     private final Clock clock;
     private final Executor refreshExecutor;
     private final IDTokenValidator validator;
+    private final IDTokenValidator legacyValidator;
     private final TokenTransport transport;
 
     /**
@@ -76,25 +79,27 @@ public final class GoogleOidcProvider implements IdentityProvider {
      */
     public GoogleOidcProvider(String clientId, String clientSecret, Executor refreshExecutor) {
         this(new ClientID(clientId), clientSecret, Clock.systemUTC(), refreshExecutor,
-            remoteValidator(new ClientID(clientId)), HTTPRequest::send);
+            remoteKeys(), HTTPRequest::send);
     }
 
     GoogleOidcProvider(ClientID client, String clientSecret, Clock clock, Executor refreshExecutor,
-                       IDTokenValidator validator, TokenTransport transport) {
+                       JWKSource<SecurityContext> keys, TokenTransport transport) {
         this.client = Objects.requireNonNull(client);
         this.authentication = clientSecret == null ? null : new ClientSecretPost(client, new Secret(clientSecret));
         this.clock = Objects.requireNonNull(clock);
         this.refreshExecutor = Objects.requireNonNull(refreshExecutor);
-        this.validator = Objects.requireNonNull(validator);
+        final JWSVerificationKeySelector<SecurityContext> keySelector =
+            new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, Objects.requireNonNull(keys));
+        this.validator = new IDTokenValidator(ISSUER, client, keySelector, null);
+        this.legacyValidator = new IDTokenValidator(LEGACY_TOKEN_ISSUER, client, keySelector, null);
         this.transport = Objects.requireNonNull(transport);
     }
 
-    private static IDTokenValidator remoteValidator(ClientID client) {
+    private static JWKSource<SecurityContext> remoteKeys() {
         try {
-            return new IDTokenValidator(ISSUER, client, new JWSVerificationKeySelector<>(JWSAlgorithm.RS256,
-                JWKSourceBuilder.<SecurityContext>create(JWKS.toURL(),
-                    new DefaultResourceRetriever(IO_TIMEOUT_MS, IO_TIMEOUT_MS, 100_000))
-                    .refreshAheadCache(false).build()), null);
+            return JWKSourceBuilder.<SecurityContext>create(JWKS.toURL(),
+                new DefaultResourceRetriever(IO_TIMEOUT_MS, IO_TIMEOUT_MS, 100_000))
+                .refreshAheadCache(false).build();
         } catch (MalformedURLException impossible) {
             throw new IllegalStateException("Invalid Google JWK endpoint");
         }
@@ -183,7 +188,23 @@ public final class GoogleOidcProvider implements IdentityProvider {
         if (token == null) {
             throw new BadJOSEException("Missing ID token");
         }
-        return new ExternalIdentity(ISSUER.getValue(), validator.validate(token, nonce).getSubject().getValue());
+        // Use the unverified claim only to choose between two fixed validator configurations.
+        // Both still require a valid Google signature and all of the same OIDC checks.
+        final String claimedIssuer;
+        try {
+            claimedIssuer = token.getJWTClaimsSet().getIssuer();
+        } catch (java.text.ParseException malformed) {
+            throw new BadJOSEException("Invalid ID token claims");
+        }
+        final IDTokenValidator verifier;
+        if (ISSUER.getValue().equals(claimedIssuer)) {
+            verifier = validator;
+        } else if (LEGACY_TOKEN_ISSUER.getValue().equals(claimedIssuer)) {
+            verifier = legacyValidator;
+        } else {
+            throw new BadJOSEException("Unexpected Google ID token issuer");
+        }
+        return new ExternalIdentity(ISSUER.getValue(), verifier.validate(token, nonce).getSubject().getValue());
     }
 
     private static OIDCTokens tokens(TokenReply reply) {
